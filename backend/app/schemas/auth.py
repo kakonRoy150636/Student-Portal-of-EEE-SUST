@@ -103,3 +103,20 @@ class AvatarFinalizeRequest(BaseModel):
 class AvatarFinalizeResponse(BaseModel):
     file_key: str
     size: int
+
+
+class MobileTokenResponse(TokenResponse):
+    refresh_token: str
+
+
+class MobileAuthSessionResponse(BaseModel):
+    user: UserResponse
+    tokens: MobileTokenResponse
+
+
+class MobileRefreshRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=16, max_length=512)
+
+
+class MobileLogoutRequest(BaseModel):
+    refresh_token: str | None = Field(default=None, max_length=512)

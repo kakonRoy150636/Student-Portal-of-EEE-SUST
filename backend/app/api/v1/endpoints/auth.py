@@ -13,6 +13,7 @@ from app.schemas.auth import (
     LoginRequest, AuthSessionResponse, UserResponse, TeacherRegisterRequest,
     StudentRegisterRequest, RegisterResponse, PendingApprovalUser,
     AvatarUploadResponse, AvatarFinalizeRequest, AvatarFinalizeResponse,
+    MobileTokenResponse, MobileAuthSessionResponse, MobileRefreshRequest, MobileLogoutRequest,
 )
 from app.api.dependencies import get_current_user, get_avatar_actor, RequireRole, get_client_ip
 from app.api.request_limits import (
@@ -102,6 +103,60 @@ async def logout(request: Request, response: Response, db: AsyncSession = Depend
     refresh_token = request.cookies.get(REFRESH_COOKIE)
     await AuthService(db).revoke_token(refresh_token)
     response.delete_cookie(key=REFRESH_COOKIE, path=REFRESH_COOKIE_PATH)
+    return {"message": "Logged out"}
+
+
+@router.post(
+    "/mobile/login",
+    response_model=MobileAuthSessionResponse,
+    dependencies=[Depends(limit_login)],
+)
+async def mobile_login(
+    payload: LoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    service = AuthService(db)
+    session_data, refresh_token = await service.authenticate(payload, get_client_ip(request))
+    return MobileAuthSessionResponse(
+        user=session_data.user,
+        tokens=MobileTokenResponse(
+            access_token=session_data.tokens.access_token,
+            refresh_token=refresh_token,
+        ),
+    )
+
+
+@router.post(
+    "/mobile/refresh",
+    response_model=MobileAuthSessionResponse,
+    dependencies=[Depends(limit_refresh)],
+)
+async def mobile_refresh(
+    payload: MobileRefreshRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    service = AuthService(db)
+    access, new_refresh = await service.refresh_access_token(payload.refresh_token)
+    jwt_payload = jwt.decode(access, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    user = await service.repo.get_by_id(uuid.UUID(jwt_payload["sub"]))
+    if not user or not user.is_active:
+        raise UnauthorizedException("User account is inactive.")
+    return MobileAuthSessionResponse(
+        user=UserResponse.model_validate(user),
+        tokens=MobileTokenResponse(
+            access_token=access,
+            refresh_token=new_refresh,
+        ),
+    )
+
+
+@router.post("/mobile/logout", dependencies=[Depends(limit_refresh)])
+async def mobile_logout(
+    payload: MobileLogoutRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    await AuthService(db).revoke_token(payload.refresh_token)
     return {"message": "Logged out"}
 
 
